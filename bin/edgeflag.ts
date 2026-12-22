@@ -55,9 +55,12 @@ Usage:
 }
 
 function getFlag(args: string[], flag: string): string | undefined {
-  const idx = args.indexOf(flag);
-  if (idx === -1 || idx + 1 >= args.length) return undefined;
-  return args[idx + 1];
+  const prefix = `${flag}=`;
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === flag && i + 1 < args.length) return args[i + 1];
+    if (args[i].startsWith(prefix)) return args[i].slice(prefix.length);
+  }
+  return undefined;
 }
 
 function main(): void {
@@ -117,7 +120,15 @@ function main(): void {
 
   if (command === "serve") {
     const configFile = resolve(getFlag(argv, "--config") ?? "flags.json");
-    const bundle = JSON.parse(readFileSync(configFile, "utf8")) as FlagBundle;
+    const raw = JSON.parse(readFileSync(configFile, "utf8")) as unknown;
+    const outcome = validateBundle(raw);
+    if (!outcome.valid) {
+      console.error(`Invalid flag bundle (${outcome.errors.length} error(s)):`);
+      for (const err of outcome.errors) console.error(`  - ${err}`);
+      process.exitCode = 1;
+      return;
+    }
+    const bundle = raw as FlagBundle;
     const port = Number(getFlag(argv, "--port") ?? 8788);
     const host = getFlag(argv, "--host") ?? "127.0.0.1";
     const adminToken = getFlag(argv, "--token");

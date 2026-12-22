@@ -1,7 +1,22 @@
+import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { evaluateAll, evaluateFlag } from "./engine.ts";
 import { fnv1a32 } from "./hash.ts";
 import type { EvaluationContext, FlagBundle } from "./types.ts";
+
+class PayloadTooLargeError extends Error {
+  constructor() {
+    super("Payload too large");
+    this.name = "PayloadTooLargeError";
+  }
+}
+
+class BadRequestError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BadRequestError";
+  }
+}
 
 function renderAdminHtml(): string {
   return `<!DOCTYPE html>
@@ -35,13 +50,42 @@ function renderAdminHtml(): string {
     async function load() {
       const bundle = await fetch('/v1/flags').then(r => r.json());
       const rows = document.getElementById('rows');
-      rows.innerHTML = Object.entries(bundle.flags).map(([k, f]) => {
-        const killed = Boolean(f.killSwitch);
-        return '<tr><td><code>' + k + '</code></td><td>' + f.enabled + '</td><td>' + (killed ? 'ACTIVE' : 'off') + '</td>' +
-          '<td><code>' + JSON.stringify(f.fallbackValue) + '</code></td>' +
-          '<td><button class="' + (killed ? 'restore' : 'kill') + '" onclick="toggle(\\'' + k + '\\',' + (!killed) + ')">' +
-          (killed ? 'Restore' : 'Kill Switch') + '</button></td></tr>';
-      }).join('');
+      rows.replaceChildren();
+      for (const [k, f] of Object.entries(bundle.flags || {})) {
+        const killed = Boolean(f && f.killSwitch);
+        const tr = document.createElement('tr');
+
+        const tdKey = document.createElement('td');
+        const codeKey = document.createElement('code');
+        codeKey.textContent = k;
+        tdKey.appendChild(codeKey);
+
+        const tdEnabled = document.createElement('td');
+        tdEnabled.textContent = String(Boolean(f && f.enabled));
+
+        const tdKill = document.createElement('td');
+        tdKill.textContent = killed ? 'ACTIVE' : 'off';
+
+        const tdFallback = document.createElement('td');
+        const codeFb = document.createElement('code');
+        codeFb.textContent = JSON.stringify(f ? f.fallbackValue : undefined);
+        tdFallback.appendChild(codeFb);
+
+        const tdAction = document.createElement('td');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = killed ? 'restore' : 'kill';
+        btn.textContent = killed ? 'Restore' : 'Kill Switch';
+        btn.addEventListener('click', () => toggle(k, !killed));
+        tdAction.appendChild(btn);
+
+        tr.appendChild(tdKey);
+        tr.appendChild(tdEnabled);
+        tr.appendChild(tdKill);
+        tr.appendChild(tdFallback);
+        tr.appendChild(tdAction);
+        rows.appendChild(tr);
+      }
     }
     async function toggle(key, next) {
       await fetch('/v1/flags/' + encodeURIComponent(key) + '/kill', {
@@ -57,20 +101,57 @@ function renderAdminHtml(): string {
 </html>`;
 }
 
-function readJson<T>(req: IncomingMessage): Promise<T> {
+function readJson<T>(req: IncomingMessage, maxBytes = 1024 * 1024): Promise<T> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
+    let size = 0;
+    let settled = false;
+    req.on("data", (c: Buffer) => {
+      if (settled) return;
+      size += c.length;
+      if (size > maxBytes) {
+        settled = true;
+        reject(new PayloadTooLargeError());
+        req.resume();
+        return;
+      }
+      chunks.push(c);
+    });
     req.on("end", () => {
+      if (settled) return;
+      settled = true;
       try {
         const raw = Buffer.concat(chunks).toString("utf8").trim();
         resolve((raw ? JSON.parse(raw) : {}) as T);
-      } catch (e) {
-        reject(e);
+      } catch {
+        reject(new BadRequestError("Invalid JSON body"));
       }
     });
-    req.on("error", reject);
+    req.on("error", (err) => {
+      if (!settled) {
+        settled = true;
+        reject(err);
+      }
+    });
   });
+}
+
+function safeDecodeURIComponent(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
+function isAuthorized(req: IncomingMessage, adminToken?: string): boolean {
+  if (!adminToken) return true;
+  const auth = req.headers.authorization;
+  if (typeof auth !== "string") return false;
+  const expected = Buffer.from(`Bearer ${adminToken}`, "utf8");
+  const actual = Buffer.from(auth, "utf8");
+  if (expected.length !== actual.length) return false;
+  return timingSafeEqual(expected, actual);
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown, extraHeaders?: Record<string, string>): void {
@@ -137,16 +218,20 @@ export function createEdgeFlagServer(options: EdgeFlagServerOptions): Server {
 
       const killMatch = url.pathname.match(/^\/v1\/flags\/([^/]+)\/kill$/);
       if (method === "POST" && killMatch) {
-        if (options.adminToken && req.headers.authorization !== `Bearer ${options.adminToken}`) {
+        if (!isAuthorized(req, options.adminToken)) {
           sendJson(res, 401, { error: "Unauthorized" });
           return;
         }
-        const flagKey = decodeURIComponent(killMatch[1]);
-        const flag = bundle.flags[flagKey];
-        if (!flag) {
+        const flagKey = safeDecodeURIComponent(killMatch[1]);
+        if (flagKey === null) {
+          sendJson(res, 400, { error: "Malformed flag key encoding" });
+          return;
+        }
+        if (!Object.hasOwn(bundle.flags, flagKey)) {
           sendJson(res, 404, { error: `Flag "${flagKey}" not found` });
           return;
         }
+        const flag = bundle.flags[flagKey];
         const body = await readJson<{ killSwitch?: boolean }>(req);
         flag.killSwitch = body.killSwitch ?? true;
         bundle.updatedAt = new Date().toISOString();
@@ -156,6 +241,14 @@ export function createEdgeFlagServer(options: EdgeFlagServerOptions): Server {
 
       sendJson(res, 404, { error: "Not found" });
     } catch (err: unknown) {
+      if (err instanceof PayloadTooLargeError) {
+        sendJson(res, 413, { error: err.message });
+        return;
+      }
+      if (err instanceof BadRequestError) {
+        sendJson(res, 400, { error: err.message });
+        return;
+      }
       sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
     }
   });

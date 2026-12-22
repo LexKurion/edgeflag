@@ -41,6 +41,9 @@ function compareSemver(a: [number, number, number], b: [number, number, number])
 }
 
 export function matchesCondition(condition: Condition, context: EvaluationContext): boolean {
+  if (!Object.hasOwn(context, condition.attribute)) {
+    return false;
+  }
   const actual = context[condition.attribute];
   const expected = condition.value;
 
@@ -74,6 +77,7 @@ export function matchesCondition(condition: Condition, context: EvaluationContex
     }
     case "regex": {
       if (typeof actual !== "string" || typeof expected !== "string") return false;
+      if (expected.length > 256) return false;
       try {
         return new RegExp(expected).test(actual);
       } catch {
@@ -91,7 +95,9 @@ export function evaluateFlag<T = unknown>(
   context: EvaluationContext = {},
   defaultFallback?: T,
 ): EvaluationResult<T> {
-  const flag: FlagDefinition | undefined = bundle.flags[flagKey];
+  const flag: FlagDefinition | undefined = Object.hasOwn(bundle.flags, flagKey)
+    ? bundle.flags[flagKey]
+    : undefined;
   if (!flag) {
     return {
       flagKey,
@@ -130,7 +136,7 @@ export function evaluateFlag<T = unknown>(
 
   if (flag.rollout) {
     const stickyAttr = flag.rollout.attribute ?? "userId";
-    const rawKey = context[stickyAttr];
+    const rawKey = Object.hasOwn(context, stickyAttr) ? context[stickyAttr] : undefined;
     if (rawKey !== undefined && rawKey !== null) {
       const bucket = computeBucket(flagKey, String(rawKey));
 
