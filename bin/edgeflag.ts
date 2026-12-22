@@ -119,13 +119,18 @@ function main(): void {
       process.exitCode = 1;
       return;
     }
+    const format = getFlag(argv, "--format") ?? "terminal";
+    if (!["terminal", "json", "markdown"].includes(format)) {
+      console.error(`Unknown --format "${format}". Use terminal, json or markdown.`);
+      process.exitCode = 1;
+      return;
+    }
     const before = loadBundle(beforeFile);
     if (!before) return;
     const after = loadBundle(afterFile);
     if (!after) return;
 
     const diff = diffBundles(before, after);
-    const format = getFlag(argv, "--format") ?? "terminal";
     if (format === "json") {
       console.log(JSON.stringify(diff, null, 2));
     } else if (format === "markdown") {

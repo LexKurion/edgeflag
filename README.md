@@ -83,13 +83,29 @@ npx wrangler deploy
 
 ## GitHub Actions (GitOps)
 
+On a pull request, compare `flags.json` with the version on the target branch (it must already exist there):
+
 ```yaml
-- uses: LexKurion/edgeflag@v0.1.2
-  with:
-    config: flags.json
-    base-config: flags.base.json
-    fail-on-risk: "true"
+on: pull_request
+jobs:
+  flags:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: git show "origin/${GITHUB_BASE_REF}:flags.json" > "$RUNNER_TEMP/flags.base.json"
+      - uses: LexKurion/edgeflag@v0.1.2
+        with:
+          config: flags.json
+          base-config: ${{ runner.temp }}/flags.base.json
+          fail-on-risk: "true"
 ```
+
+It reports removed flags, kill switch changes, fallback changes, and flags that start serving a new value to everyone. Changes to partial rollouts and targeted rules are listed but not treated as risks.
 
 ## Testing
 

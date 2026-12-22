@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { diffBundles, formatDiffMarkdown, formatDiffTerminal } from "../src/diff.ts";
-import type { FlagBundle } from "../src/types.ts";
+import type { FlagBundle, FlagDefinition } from "../src/types.ts";
 
 const CLI = resolve("bin/edgeflag.ts");
 
@@ -77,5 +77,55 @@ describe("edgeflag diff", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  const released = (prev: FlagDefinition | undefined, next: FlagDefinition) =>
+    diffBundles(
+      { version: "1", flags: prev ? { f: prev } : {} },
+      { version: "2", flags: { f: next } },
+    ).risks.some((r) => r.code === "FULL_ROLLOUT_100");
+
+  const full: FlagDefinition = { enabled: true, fallbackValue: false, rollout: { percentage: 100 } };
+  const partial: FlagDefinition = { ...full, rollout: { percentage: 10 } };
+
+  it("reports every way a flag can start reaching everyone", () => {
+    const base: FlagDefinition = { enabled: true, fallbackValue: false };
+    assert.ok(released({ ...full, enabled: false }, full), "enabled at 100%");
+    assert.ok(released({ ...full, killSwitch: true }, full), "kill switch released at 100%");
+    assert.ok(released(partial, { ...base, defaultValue: true }), "rollout removed");
+    assert.ok(released({ ...base, defaultValue: "a" }, { ...base, defaultValue: "b" }), "default changed");
+    assert.ok(released(partial, { ...partial, rules: [{ conditions: [], serve: true }] }), "catch-all rule");
+    assert.ok(
+      released(partial, { ...base, rollout: { variants: [{ value: "a", weight: 0 }, { value: "b", weight: 5 }] } }),
+      "single weighted variant",
+    );
+    assert.ok(released(undefined, { ...base, defaultValue: true }), "new flag");
+  });
+
+  it("stays quiet when nothing new reaches everyone", () => {
+    assert.ok(!released(partial, { ...full, enabled: false }), "disabled");
+    assert.ok(!released(partial, { ...full, killSwitch: true }), "killed");
+    assert.ok(!released(full, { ...full, rollout: { percentage: 100, attribute: "teamId" } }), "already full");
+    assert.ok(!released(partial, { ...partial, rollout: { percentage: 50 } }), "still partial");
+    assert.ok(!released(undefined, { enabled: true, fallbackValue: false }), "serves the fallback");
+  });
+
+  it("keeps unusual flag keys from breaking the report", () => {
+    const diff = diffBundles(
+      { version: "1", flags: {} },
+      { version: "2", flags: { "a|b`c\n::error::x": full } },
+    );
+    for (const text of [formatDiffTerminal(diff), formatDiffMarkdown(diff)]) {
+      assert.ok(!/^::error/m.test(text));
+    }
+    assert.ok(formatDiffMarkdown(diff).includes("a&#124;b&#96;c"));
+  });
+
+  it("rejects an unknown --format", () => {
+    const run = spawnSync(process.execPath, [CLI, "diff", "--before=a", "--after=b", "--format=html"], {
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /Unknown --format/);
   });
 });
