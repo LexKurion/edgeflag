@@ -6,21 +6,37 @@
   "license": "MIT",
   "author": "LexKurion <contact@lexkurion.com>",
   "homepage": "https://lexkurion.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LexKurion/edgeflag.git"
+  },
   "funding": {
     "type": "github",
     "url": "https://github.com/sponsors/lexkurion"
   },
   "bin": {
-    "edgeflag": "./bin/edgeflag.ts"
+    "edgeflag": "dist/bin/edgeflag.js"
   },
   "exports": {
-    ".": "./src/index.ts",
-    "./core": "./src/core.ts"
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./core": {
+      "types": "./dist/src/core.d.ts",
+      "import": "./dist/src/core.js"
+    }
   },
+  "files": [
+    "dist"
+  ],
   "engines": {
     "node": ">=22.18.0"
   },
   "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && chmod +x dist/bin/edgeflag.js",
+    "typecheck": "tsc --noEmit",
+    "prepack": "npm run build",
     "test": "node --test",
     "start": "node ./bin/edgeflag.ts"
   },
@@ -32,5 +48,9 @@
     "rollout",
     "launchdarkly-alternative",
     "lexkurion"
-  ]
+  ],
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
 }
