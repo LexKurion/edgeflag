@@ -204,6 +204,43 @@ export function evaluateAll(
   return out;
 }
 
+function validateRollout(path: string, rollout: unknown): string[] {
+  if (rollout === null || typeof rollout !== "object" || Array.isArray(rollout)) {
+    return [`${path} must be an object`];
+  }
+  const errors: string[] = [];
+  const { attribute, percentage, variants } = rollout as Record<string, unknown>;
+  if (attribute !== undefined && typeof attribute !== "string") {
+    errors.push(`${path}.attribute must be a string`);
+  }
+  if (percentage !== undefined && !(typeof percentage === "number" && percentage >= 0 && percentage <= 100)) {
+    errors.push(`${path}.percentage must be a number from 0 to 100`);
+  }
+  if (variants !== undefined) {
+    const valid =
+      Array.isArray(variants) &&
+      variants.every((v) => v !== null && typeof v === "object" && "value" in v && Number.isFinite(v.weight) && v.weight >= 0) &&
+      variants.some((v) => v.weight > 0);
+    if (!valid) {
+      errors.push(`${path}.variants must be a list of { value, weight } with weights of 0 or more and at least one above 0`);
+    }
+  }
+  if (percentage === undefined && variants === undefined) {
+    errors.push(`${path} needs "percentage" or "variants"`);
+  }
+  return errors;
+}
+
+function isUsableRegex(value: unknown): boolean {
+  if (typeof value !== "string" || value.length > 256) return false;
+  try {
+    new RegExp(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function validateBundle(input: unknown): BundleValidationResult {
   const errors: string[] = [];
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
@@ -227,6 +264,12 @@ export function validateBundle(input: unknown): BundleValidationResult {
     if (typeof flag.enabled !== "boolean") {
       errors.push(`flags.${key}.enabled must be a boolean`);
     }
+    if (flag.killSwitch !== undefined && typeof flag.killSwitch !== "boolean") {
+      errors.push(`flags.${key}.killSwitch must be a boolean`);
+    }
+    if (flag.rollout !== undefined) {
+      errors.push(...validateRollout(`flags.${key}.rollout`, flag.rollout));
+    }
     if (!("fallbackValue" in flag)) {
       errors.push(`flags.${key}.fallbackValue is required`);
     }
@@ -248,6 +291,11 @@ export function validateBundle(input: unknown): BundleValidationResult {
             if (!VALID_OPERATORS.includes(cond?.operator as Operator)) {
               errors.push(
                 `flags.${key}.rules[${rIdx}].conditions[${cIdx}].operator "${String(cond?.operator)}" is invalid`,
+              );
+            }
+            if (cond?.operator === "regex" && !isUsableRegex(cond.value)) {
+              errors.push(
+                `flags.${key}.rules[${rIdx}].conditions[${cIdx}].value must be a valid regular expression of at most 256 characters`,
               );
             }
           });

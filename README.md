@@ -1,18 +1,18 @@
 # @lexkurion/edgeflag
 
-Edge-native **feature flags, deterministic percentage rollouts & instant kill switches** that run identically in **Cloudflare Workers, browsers, and Node.js** — zero dependencies, built as a lean alternative to LaunchDarkly.
+Edge-native **feature flags, deterministic percentage rollouts & instant kill switches** that run identically in **Cloudflare Workers, browsers, and Node.js** — zero dependencies, built as a small self-hosted option.
 
 ## Why It Exists
 
-Most teams pay thousands per year for LaunchDarkly seats or run heavy Postgres + Redis clusters just to toggle features safely. `edgeflag` evaluates flags purely in-memory from a JSON bundle served with HTTP `ETag` caching or Cloudflare Workers KV.
+Toggling features safely should not need a paid per-seat service or a database cluster. `edgeflag` evaluates flags purely in-memory from a JSON bundle served with HTTP `ETag` caching or Cloudflare Workers KV.
 
 ## Features
 
 - **Pure Edge Core (`@lexkurion/edgeflag/core`):** Zero Node.js imports — works in Cloudflare Workers, Deno, Bun, browsers, and Node.js.
 - **Deterministic Rollouts:** FNV-1a 32-bit sticky bucketing for percentage rollouts and weighted A/B variants.
 - **Rich Targeting Rules:** `eq`, `neq`, `in`, `not_in`, `contains`, `starts_with`, `ends_with`, `gt`, `gte`, `lt`, `lte`, `semver_gte`, `regex`.
-- **Instant Kill Switches:** One API call (or click in the built-in console) forces `fallbackValue` across all evaluators.
-- **ETag Polling SDK:** `EdgeFlagClient` uses `If-None-Match` (`304 Not Modified`) for minimal bandwidth and safe local fallback.
+- **Kill Switches:** One API call (or click in the built-in console) forces `fallbackValue`. Clients pick it up on their next refresh; the Worker also allows 10 seconds of HTTP caching.
+- **ETag Polling SDK:** `EdgeFlagClient` keeps the last good flags if a refresh fails or returns an invalid bundle, and uses `If-None-Match` (`304 Not Modified`) to save bandwidth.
 - **Cloudflare Worker Ready:** Ships with `src/worker.ts` and `wrangler.jsonc`.
 
 ## Quickstart
@@ -56,9 +56,26 @@ node ./bin/edgeflag.ts eval new-checkout --config flags.json --context '{"userId
 node ./bin/edgeflag.ts serve --config flags.json --port 8788
 ```
 
+## Admin Token
+
+The token protects the kill switch. Flag definitions and evaluation stay publicly readable, so do not put secrets in them.
+
+- **Local server:** pass `--token <adminToken>` and type the same token in the console. Without it, only requests from your own machine can flip a switch, and `serve` refuses to listen on any other address.
+- **Worker:** set the `ADMIN_TOKEN` secret. Until it is set, the kill endpoint answers `401`.
+
+Kill switches flipped on the local server live in memory; `flags.json` is not changed.
+
+`regex` rules run as written, so only accept bundles from people you trust: a badly written expression can be slow on long values.
+
 ## Deploy to Cloudflare Workers
 
-Update the KV namespace ID in `wrangler.jsonc`, upload your `flags.json` under KV key `flags`, and deploy with Wrangler.
+Update the KV namespace ID in `wrangler.jsonc`, upload your `flags.json` under KV key `flags`, set the admin token, and deploy:
+
+```bash
+npx wrangler kv key put flags --path flags.json --binding FLAGS_KV --remote
+npx wrangler secret put ADMIN_TOKEN
+npx wrangler deploy
+```
 
 ## Testing
 

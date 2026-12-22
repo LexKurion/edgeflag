@@ -2,7 +2,8 @@ import { timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { evaluateAll, evaluateFlag } from "./engine.ts";
 import { fnv1a32 } from "./hash.ts";
-import type { EvaluationContext, FlagBundle } from "./types.ts";
+import { BadRequestError, parseEvaluateBody, parseKillBody } from "./request.ts";
+import type { FlagBundle } from "./types.ts";
 
 class PayloadTooLargeError extends Error {
   constructor() {
@@ -11,12 +12,8 @@ class PayloadTooLargeError extends Error {
   }
 }
 
-class BadRequestError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "BadRequestError";
-  }
-}
+const LOOPBACK_ADDRESSES = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 function renderAdminHtml(): string {
   return `<!DOCTYPE html>
@@ -41,12 +38,22 @@ function renderAdminHtml(): string {
   <div class="wrap">
     <h1>EdgeFlag Console</h1>
     <div class="sub">Instant kill switches &amp; live flag bundle — LexKurion</div>
+    <p>
+      <input id="tokenInput" type="password" placeholder="Admin token" aria-label="Admin token" autocomplete="off">
+      <span id="notice" role="alert"></span>
+    </p>
     <table>
       <thead><tr><th>Flag</th><th>Enabled</th><th>Kill Switch</th><th>Fallback</th><th>Action</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
   </div>
   <script>
+    const tokenInput = document.getElementById('tokenInput');
+    const notice = document.getElementById('notice');
+    try { tokenInput.value = sessionStorage.getItem('edgeflag-token') || ''; } catch {}
+    tokenInput.addEventListener('change', () => {
+      try { sessionStorage.setItem('edgeflag-token', tokenInput.value); } catch {}
+    });
     async function load() {
       const bundle = await fetch('/v1/flags').then(r => r.json());
       const rows = document.getElementById('rows');
@@ -88,11 +95,16 @@ function renderAdminHtml(): string {
       }
     }
     async function toggle(key, next) {
-      await fetch('/v1/flags/' + encodeURIComponent(key) + '/kill', {
+      const headers = { 'content-type': 'application/json' };
+      if (tokenInput.value) headers.authorization = 'Bearer ' + tokenInput.value;
+      const res = await fetch('/v1/flags/' + encodeURIComponent(key) + '/kill', {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers,
         body: JSON.stringify({ killSwitch: next }),
       });
+      notice.textContent = res.ok ? ''
+        : res.status === 401 ? 'Not changed: enter the correct admin token.'
+        : 'Not changed: the server answered ' + res.status + '.';
       await load();
     }
     load();
@@ -101,7 +113,7 @@ function renderAdminHtml(): string {
 </html>`;
 }
 
-function readJson<T>(req: IncomingMessage, maxBytes = 1024 * 1024): Promise<T> {
+function readJson(req: IncomingMessage, maxBytes = 1024 * 1024): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;
@@ -122,7 +134,7 @@ function readJson<T>(req: IncomingMessage, maxBytes = 1024 * 1024): Promise<T> {
       settled = true;
       try {
         const raw = Buffer.concat(chunks).toString("utf8").trim();
-        resolve((raw ? JSON.parse(raw) : {}) as T);
+        resolve(raw ? JSON.parse(raw) : {});
       } catch {
         reject(new BadRequestError("Invalid JSON body"));
       }
@@ -144,8 +156,17 @@ function safeDecodeURIComponent(value: string): string | null {
   }
 }
 
+/** Without a token, only this machine may flip kill switches, and never from another website's page. */
+function isLocalRequest(req: IncomingMessage): boolean {
+  if (!LOOPBACK_ADDRESSES.has(req.socket.remoteAddress ?? "")) return false;
+  const host = `http://${req.headers.host ?? ""}`;
+  if (!URL.canParse(host) || !LOOPBACK_HOSTS.has(new URL(host).hostname)) return false;
+  const origin = req.headers.origin;
+  return origin === undefined || origin === new URL(host).origin;
+}
+
 function isAuthorized(req: IncomingMessage, adminToken?: string): boolean {
-  if (!adminToken) return true;
+  if (!adminToken) return isLocalRequest(req);
   const auth = req.headers.authorization;
   if (typeof auth !== "string") return false;
   const expected = Buffer.from(`Bearer ${adminToken}`, "utf8");
@@ -174,6 +195,9 @@ export function createEdgeFlagServer(options: EdgeFlagServerOptions): Server {
 
   return createServer(async (req, res) => {
     try {
+      if (!URL.canParse(req.url ?? "/", "http://127.0.0.1")) {
+        throw new BadRequestError("Malformed request URL");
+      }
       const url = new URL(req.url ?? "/", "http://127.0.0.1");
       const method = req.method ?? "GET";
 
@@ -207,12 +231,8 @@ export function createEdgeFlagServer(options: EdgeFlagServerOptions): Server {
       }
 
       if (method === "POST" && url.pathname === "/v1/evaluate") {
-        const body = await readJson<{ flagKey?: string; context?: EvaluationContext }>(req);
-        if (body.flagKey) {
-          sendJson(res, 200, evaluateFlag(bundle, body.flagKey, body.context ?? {}));
-          return;
-        }
-        sendJson(res, 200, evaluateAll(bundle, body.context ?? {}));
+        const { flagKey, context } = parseEvaluateBody(await readJson(req));
+        sendJson(res, 200, flagKey ? evaluateFlag(bundle, flagKey, context) : evaluateAll(bundle, context));
         return;
       }
 
@@ -232,8 +252,7 @@ export function createEdgeFlagServer(options: EdgeFlagServerOptions): Server {
           return;
         }
         const flag = bundle.flags[flagKey];
-        const body = await readJson<{ killSwitch?: boolean }>(req);
-        flag.killSwitch = body.killSwitch ?? true;
+        flag.killSwitch = parseKillBody(await readJson(req));
         bundle.updatedAt = new Date().toISOString();
         sendJson(res, 200, { flagKey, killSwitch: flag.killSwitch });
         return;

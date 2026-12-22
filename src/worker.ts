@@ -1,6 +1,7 @@
 import { evaluateAll, evaluateFlag } from "./engine.ts";
 import { fnv1a32 } from "./hash.ts";
-import type { EvaluationContext, FlagBundle } from "./types.ts";
+import { BadRequestError, parseEvaluateBody, parseKillBody } from "./request.ts";
+import type { FlagBundle } from "./types.ts";
 
 export interface KVNamespaceLike {
   get(key: string): Promise<string | null>;
@@ -32,8 +33,7 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-function isAuthorized(request: Request, adminToken?: string): boolean {
-  if (!adminToken) return true;
+function isAuthorized(request: Request, adminToken: string): boolean {
   const auth = request.headers.get("authorization");
   if (!auth) return false;
   return constantTimeEqual(auth, `Bearer ${adminToken}`);
@@ -43,6 +43,15 @@ export async function handleWorkerRequest(
   request: Request,
   env: EdgeFlagWorkerEnv,
 ): Promise<Response> {
+  try {
+    return await route(request, env);
+  } catch (err: unknown) {
+    if (err instanceof BadRequestError) return jsonResponse({ error: err.message }, 400);
+    throw err;
+  }
+}
+
+async function route(request: Request, env: EdgeFlagWorkerEnv): Promise<Response> {
   const url = new URL(request.url);
   const kvKey = env.FLAGS_KEY ?? "flags";
   const raw = (await env.FLAGS_KV.get(kvKey)) ?? '{"version":"0","flags":{}}';
@@ -65,20 +74,21 @@ export async function handleWorkerRequest(
   const bundle = JSON.parse(raw) as FlagBundle;
 
   if (request.method === "POST" && url.pathname === "/v1/evaluate") {
-    let body: { flagKey?: string; context?: EvaluationContext };
+    let body: unknown;
     try {
-      body = (await request.json()) as { flagKey?: string; context?: EvaluationContext };
+      body = await request.json();
     } catch {
       return jsonResponse({ error: "Invalid JSON body" }, 400);
     }
-    if (body.flagKey) {
-      return jsonResponse(evaluateFlag(bundle, body.flagKey, body.context ?? {}));
-    }
-    return jsonResponse(evaluateAll(bundle, body.context ?? {}));
+    const { flagKey, context } = parseEvaluateBody(body);
+    return jsonResponse(flagKey ? evaluateFlag(bundle, flagKey, context) : evaluateAll(bundle, context));
   }
 
   const killMatch = url.pathname.match(/^\/v1\/flags\/([^/]+)\/kill$/);
   if (request.method === "POST" && killMatch) {
+    if (!env.ADMIN_TOKEN) {
+      return jsonResponse({ error: "Kill switch is disabled until the ADMIN_TOKEN secret is set" }, 401);
+    }
     if (!isAuthorized(request, env.ADMIN_TOKEN)) {
       return jsonResponse({ error: "Unauthorized" }, 401);
     }
@@ -92,16 +102,16 @@ export async function handleWorkerRequest(
       return jsonResponse({ error: `Flag "${flagKey}" not found` }, 404);
     }
     const flag = bundle.flags[flagKey];
-    let body: { killSwitch?: boolean } = {};
+    let body: unknown = {};
     const text = (await request.text()).trim();
     if (text) {
       try {
-        body = JSON.parse(text) as { killSwitch?: boolean };
+        body = JSON.parse(text);
       } catch {
         return jsonResponse({ error: "Invalid JSON body" }, 400);
       }
     }
-    flag.killSwitch = body.killSwitch ?? true;
+    flag.killSwitch = parseKillBody(body);
     bundle.updatedAt = new Date().toISOString();
     await env.FLAGS_KV.put(kvKey, JSON.stringify(bundle));
     return jsonResponse({ flagKey, killSwitch: flag.killSwitch });

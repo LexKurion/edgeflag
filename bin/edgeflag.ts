@@ -57,10 +57,24 @@ Usage:
 function getFlag(args: string[], flag: string): string | undefined {
   const prefix = `${flag}=`;
   for (let i = 0; i < args.length; i += 1) {
-    if (args[i] === flag && i + 1 < args.length) return args[i + 1];
+    if (args[i] === flag) {
+      const value = args[i + 1];
+      if (value === undefined || value.startsWith("--")) throw new Error(`${flag} needs a value`);
+      return value;
+    }
     if (args[i].startsWith(prefix)) return args[i].slice(prefix.length);
   }
   return undefined;
+}
+
+function loadBundle(file: string): FlagBundle | null {
+  const raw = JSON.parse(readFileSync(resolve(file), "utf8")) as unknown;
+  const outcome = validateBundle(raw);
+  if (outcome.valid) return raw as FlagBundle;
+  console.error(`Invalid flag bundle (${outcome.errors.length} error(s)):`);
+  for (const err of outcome.errors) console.error(`  - ${err}`);
+  process.exitCode = 1;
+  return null;
 }
 
 function main(): void {
@@ -91,15 +105,7 @@ function main(): void {
       process.exitCode = 1;
       return;
     }
-    const raw = JSON.parse(readFileSync(resolve(file), "utf8")) as unknown;
-    const outcome = validateBundle(raw);
-    if (outcome.valid) {
-      console.log(`Valid flag bundle: ${file}`);
-      return;
-    }
-    console.error(`Invalid flag bundle (${outcome.errors.length} error(s)):`);
-    for (const err of outcome.errors) console.error(`  - ${err}`);
-    process.exitCode = 1;
+    if (loadBundle(file)) console.log(`Valid flag bundle: ${file}`);
     return;
   }
 
@@ -111,7 +117,8 @@ function main(): void {
       process.exitCode = 1;
       return;
     }
-    const bundle = JSON.parse(readFileSync(resolve(configFile), "utf8")) as FlagBundle;
+    const bundle = loadBundle(configFile);
+    if (!bundle) return;
     const ctxRaw = getFlag(argv, "--context");
     const context = (ctxRaw ? JSON.parse(ctxRaw) : {}) as EvaluationContext;
     console.log(JSON.stringify(evaluateFlag(bundle, flagKey, context), null, 2));
@@ -119,19 +126,17 @@ function main(): void {
   }
 
   if (command === "serve") {
-    const configFile = resolve(getFlag(argv, "--config") ?? "flags.json");
-    const raw = JSON.parse(readFileSync(configFile, "utf8")) as unknown;
-    const outcome = validateBundle(raw);
-    if (!outcome.valid) {
-      console.error(`Invalid flag bundle (${outcome.errors.length} error(s)):`);
-      for (const err of outcome.errors) console.error(`  - ${err}`);
-      process.exitCode = 1;
-      return;
-    }
-    const bundle = raw as FlagBundle;
+    const configFile = getFlag(argv, "--config") ?? "flags.json";
+    const bundle = loadBundle(configFile);
+    if (!bundle) return;
     const port = Number(getFlag(argv, "--port") ?? 8788);
     const host = getFlag(argv, "--host") ?? "127.0.0.1";
     const adminToken = getFlag(argv, "--token");
+    if (!adminToken && !["127.0.0.1", "localhost", "::1"].includes(host)) {
+      console.error(`Refusing to listen on ${host} without --token: anyone who can reach it could flip kill switches.`);
+      process.exitCode = 1;
+      return;
+    }
 
     const server = createEdgeFlagServer({ bundle, adminToken });
     server.listen(port, host, () => {

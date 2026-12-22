@@ -1,4 +1,4 @@
-import { evaluateFlag } from "./engine.ts";
+import { evaluateFlag, validateBundle } from "./engine.ts";
 import type { EvaluationContext, EvaluationResult, FlagBundle } from "./types.ts";
 
 export interface EdgeFlagClientOptions {
@@ -46,8 +46,13 @@ export class EdgeFlagClient {
       throw new Error(`EdgeFlag refresh failed with HTTP ${res.status}`);
     }
 
-    const nextBundle = (await res.json()) as FlagBundle;
-    this.bundle = nextBundle;
+    const nextBundle: unknown = await res.json();
+    const outcome = validateBundle(nextBundle);
+    if (!outcome.valid) {
+      // Keep serving the last good flags.
+      throw new Error(`EdgeFlag refresh received an invalid bundle: ${outcome.errors.join("; ")}`);
+    }
+    this.bundle = nextBundle as FlagBundle;
     this.etag = res.headers.get("etag");
     return { updated: true, status: res.status };
   }
