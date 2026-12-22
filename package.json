@@ -1,6 +1,6 @@
 {
   "name": "@lexkurion/edgeflag",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Edge-native feature flags, deterministic percentage rollouts, and instant kill switches for Cloudflare Workers, browsers, and Node.js. Zero dependencies.",
   "type": "module",
   "license": "MIT",

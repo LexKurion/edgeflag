@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { diffBundles, formatDiffMarkdown, formatDiffTerminal } from "../src/diff.ts";
 import { evaluateFlag, validateBundle } from "../src/engine.ts";
 import { createEdgeFlagServer } from "../src/server.ts";
 import type { EvaluationContext, FlagBundle } from "../src/types.ts";
@@ -48,6 +49,7 @@ function printHelp(): void {
 Usage:
   edgeflag init [--out flags.json]
   edgeflag validate <flags.json>
+  edgeflag diff --before <old.json> --after <new.json> [--format terminal|json|markdown] [--fail-on-risk]
   edgeflag eval <flagKey> --config <flags.json> [--context '{"userId":"u1"}']
   edgeflag serve --config <flags.json> [--port 8788] [--host 127.0.0.1] [--token <adminToken>]
   edgeflag --help
@@ -106,6 +108,35 @@ function main(): void {
       return;
     }
     if (loadBundle(file)) console.log(`Valid flag bundle: ${file}`);
+    return;
+  }
+
+  if (command === "diff") {
+    const beforeFile = getFlag(argv, "--before");
+    const afterFile = getFlag(argv, "--after");
+    if (!beforeFile || !afterFile) {
+      console.error("Usage: edgeflag diff --before <old.json> --after <new.json> [--format terminal|json|markdown] [--fail-on-risk]");
+      process.exitCode = 1;
+      return;
+    }
+    const before = loadBundle(beforeFile);
+    if (!before) return;
+    const after = loadBundle(afterFile);
+    if (!after) return;
+
+    const diff = diffBundles(before, after);
+    const format = getFlag(argv, "--format") ?? "terminal";
+    if (format === "json") {
+      console.log(JSON.stringify(diff, null, 2));
+    } else if (format === "markdown") {
+      console.log(formatDiffMarkdown(diff));
+    } else {
+      console.log(formatDiffTerminal(diff));
+    }
+
+    if (argv.includes("--fail-on-risk") && diff.risks.length > 0) {
+      process.exitCode = 1;
+    }
     return;
   }
 

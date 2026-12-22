@@ -13,6 +13,7 @@ Toggling features safely should not need a paid per-seat service or a database c
 - **Rich Targeting Rules:** `eq`, `neq`, `in`, `not_in`, `contains`, `starts_with`, `ends_with`, `gt`, `gte`, `lt`, `lte`, `semver_gte`, `regex`.
 - **Kill Switches:** One API call (or click in the built-in console) forces `fallbackValue`. Clients pick it up on their next refresh; the Worker also allows 10 seconds of HTTP caching.
 - **ETag Polling SDK:** `EdgeFlagClient` keeps the last good flags if a refresh fails or returns an invalid bundle, and uses `If-None-Match` (`304 Not Modified`) to save bandwidth.
+- **GitOps Diff & Risk Checks (`edgeflag diff`):** Compare two flag bundles, flag risky changes (`FLAG_REMOVED`, `KILL_SWITCH_CHANGED`, `FULL_ROLLOUT_100`, `FALLBACK_CHANGED`), and emit Markdown summaries via `action.yml`.
 - **Cloudflare Worker Ready:** Ships with `src/worker.ts` and `wrangler.jsonc`.
 
 ## Quickstart
@@ -33,7 +34,10 @@ npx @lexkurion/edgeflag validate flags.json
 # 3. Evaluate a flag locally
 npx @lexkurion/edgeflag eval new-checkout --config flags.json --context '{"userId":"u42","plan":"enterprise"}'
 
-# 4. Run the local server + Kill-Switch Console
+# 4. Diff flag bundles and flag risky changes
+npx @lexkurion/edgeflag diff --before flags.base.json --after flags.json --format markdown --fail-on-risk
+
+# 5. Run the local server + Kill-Switch Console
 npx @lexkurion/edgeflag serve --config flags.json --port 8788
 ```
 
@@ -44,7 +48,7 @@ npx @lexkurion/edgeflag serve --config flags.json --port 8788
 import { evaluateFlag, EdgeFlagClient, createEdgeFlagServer } from "@lexkurion/edgeflag";
 
 // Edge / browser-safe core (zero Node.js imports)
-import { evaluateFlag, EdgeFlagClient, computeBucket } from "@lexkurion/edgeflag/core";
+import { evaluateFlag, diffBundles, EdgeFlagClient, computeBucket } from "@lexkurion/edgeflag/core";
 ```
 
 ### From source
@@ -75,6 +79,16 @@ Update the KV namespace ID in `wrangler.jsonc`, upload your `flags.json` under K
 npx wrangler kv key put flags --path flags.json --binding FLAGS_KV --remote
 npx wrangler secret put ADMIN_TOKEN
 npx wrangler deploy
+```
+
+## GitHub Actions (GitOps)
+
+```yaml
+- uses: LexKurion/edgeflag@v0.1.2
+  with:
+    config: flags.json
+    base-config: flags.base.json
+    fail-on-risk: "true"
 ```
 
 ## Testing

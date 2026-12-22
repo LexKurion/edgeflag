@@ -78,3 +78,35 @@ export interface BundleValidationResult {
   valid: boolean;
   errors: string[];
 }
+
+export type DiffRiskCode =
+  | "FLAG_REMOVED"
+  | "KILL_SWITCH_CHANGED"
+  | "FULL_ROLLOUT_100"
+  | "FALLBACK_CHANGED";
+
+export interface FlagFieldChange {
+  field: keyof FlagDefinition;
+  before: unknown;
+  after: unknown;
+}
+
+export interface FlagDiffEntry {
+  flagKey: string;
+  status: "added" | "removed" | "changed";
+  changes: FlagFieldChange[];
+}
+
+export interface DiffRisk {
+  flagKey: string;
+  code: DiffRiskCode;
+  message: string;
+}
+
+export interface BundleDiff {
+  added: number;
+  removed: number;
+  changed: number;
+  entries: FlagDiffEntry[];
+  risks: DiffRisk[];
+}

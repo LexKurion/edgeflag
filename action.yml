@@ -1,0 +1,46 @@
+name: "EdgeFlag GitOps Flag Validator & Diff"
+description: "Validate feature flag bundles and diff risky changes (removed flags, kill switches, 100% rollouts, fallback edits) in CI."
+branding:
+  icon: "flag"
+  color: "purple"
+
+inputs:
+  config:
+    description: "Path to flags.json bundle to validate"
+    required: false
+    default: "flags.json"
+  base-config:
+    description: "Optional baseline flags.json path to diff against"
+    required: false
+    default: ""
+  fail-on-risk:
+    description: "Fail the step when high-risk flag changes are detected"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run EdgeFlag
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_CONFIG: ${{ inputs.config }}
+        INPUT_BASE_CONFIG: ${{ inputs.base-config }}
+        INPUT_FAIL_ON_RISK: ${{ inputs.fail-on-risk }}
+      run: |
+        STATUS=0
+        OUTPUT=$(node "$ACTION_PATH/bin/edgeflag.ts" validate "$INPUT_CONFIG") || STATUS=$?
+        if [ "$STATUS" -eq 0 ] && [ -n "${INPUT_BASE_CONFIG:-}" ]; then
+          DIFF_ARGS=(diff --before "$INPUT_BASE_CONFIG" --after "$INPUT_CONFIG" --format markdown)
+          if [ "${INPUT_FAIL_ON_RISK:-false}" = "true" ]; then
+            DIFF_ARGS+=(--fail-on-risk)
+          fi
+          DIFF_OUT=$(node "$ACTION_PATH/bin/edgeflag.ts" "${DIFF_ARGS[@]}") || STATUS=$?
+          OUTPUT="$DIFF_OUT"
+        fi
+        printf '%s\n' "$OUTPUT"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          printf '%s\n' "$OUTPUT" >> "$GITHUB_STEP_SUMMARY"
+        fi
+        exit "$STATUS"
