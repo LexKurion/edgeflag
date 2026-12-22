@@ -1,0 +1,36 @@
+{
+  "name": "@lexkurion/edgeflag",
+  "version": "0.1.0",
+  "description": "Edge-native feature flags, deterministic percentage rollouts, and instant kill switches for Cloudflare Workers, browsers, and Node.js. Zero dependencies.",
+  "type": "module",
+  "license": "MIT",
+  "author": "LexKurion <contact@lexkurion.com>",
+  "homepage": "https://lexkurion.com",
+  "funding": {
+    "type": "github",
+    "url": "https://github.com/sponsors/lexkurion"
+  },
+  "bin": {
+    "edgeflag": "./bin/edgeflag.ts"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./core": "./src/core.ts"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "start": "node ./bin/edgeflag.ts"
+  },
+  "keywords": [
+    "feature-flags",
+    "kill-switch",
+    "cloudflare-workers",
+    "edge",
+    "rollout",
+    "launchdarkly-alternative",
+    "lexkurion"
+  ]
+}
