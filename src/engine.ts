@@ -40,6 +40,11 @@ function compareSemver(a: [number, number, number], b: [number, number, number])
   return 0;
 }
 
+/** 2.0.0-beta.1 comes before 2.0.0. Build metadata (+...) does not count. */
+function isPrerelease(value: unknown): boolean {
+  return /^\s*v?\d+\.\d+\.\d+-/.test(String(value));
+}
+
 export function matchesCondition(condition: Condition, context: EvaluationContext): boolean {
   if (!Object.hasOwn(context, condition.attribute)) {
     return false;
@@ -73,7 +78,9 @@ export function matchesCondition(condition: Condition, context: EvaluationContex
     case "semver_gte": {
       const av = parseSemver(actual);
       const bv = parseSemver(expected);
-      return av !== null && bv !== null && compareSemver(av, bv) >= 0;
+      if (av === null || bv === null) return false;
+      const order = compareSemver(av, bv);
+      return order > 0 || (order === 0 && (!isPrerelease(actual) || isPrerelease(expected)));
     }
     case "regex": {
       if (typeof actual !== "string" || typeof expected !== "string") return false;
