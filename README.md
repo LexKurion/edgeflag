@@ -85,6 +85,8 @@ The token protects the kill switch. Flag definitions and evaluation stay publicl
 
 Kill switches flipped on the local server live in memory; `flags.json` is not changed.
 
+On the Worker, kill switches flipped at the same moment can overwrite each other. Flip them one at a time and check the result with `GET /v1/flags`.
+
 `regex` rules run as written, so only accept bundles from people you trust: a badly written expression can be slow on long values.
 
 ## Deploy to Cloudflare Workers
